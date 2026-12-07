@@ -388,6 +388,8 @@ func main() {
 		OperatorNamespace:  operatorNamespace,
 		ConsolePluginImage: os.Getenv("CONSOLE_PLUGIN_IMAGE"),
 		PodName:            os.Getenv("POD_NAME"),
+		FuncBinarySource:   os.Getenv("FUNC_BINARY_SOURCE"),
+		FuncBinarySubpath:  os.Getenv("FUNC_BINARY_SUBPATH"),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "ConsolePlugin")
 		os.Exit(1)

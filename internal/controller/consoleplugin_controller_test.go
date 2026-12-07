@@ -39,6 +39,8 @@ var _ = Describe("ConsolePlugin Controller", func() {
 		testImage         = "quay.io/test/faas-console-plugin:latest"
 		testAPIServerURL  = "https://api.test-cluster.example.com:6443"
 		testClusterID     = "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+		testBinarySource  = "https://example.com/func-linux-amd64.tar.gz"
+		testBinarySubpath = "func"
 	)
 
 	var (
@@ -61,6 +63,8 @@ var _ = Describe("ConsolePlugin Controller", func() {
 			Client:             k8sClient,
 			OperatorNamespace:  operatorNamespace,
 			ConsolePluginImage: testImage,
+			FuncBinarySource:   testBinarySource,
+			FuncBinarySubpath:  testBinarySubpath,
 		}
 
 		// Create Infrastructure CR for API server URL
@@ -434,6 +438,27 @@ var _ = Describe("ConsolePlugin Controller", func() {
 			container := deploy.Spec.Template.Spec.Containers[0]
 			Expect(container.Args).NotTo(ContainElement(ContainSubstring("--workflow-polling-interval")))
 		})
+
+		It("should inject FUNC_BINARY_SOURCE and FUNC_BINARY_SUBPATH env vars when both are configured", func() {
+			reconciler.FuncBinarySource = "https://mirror.openshift.com/pub/cgw/serverless-functions/1.0.0/func-linux-amd64.tar.gz"
+			reconciler.FuncBinarySubpath = "dist/func"
+			deploy := reconciler.buildDeployment(testAPIServerURL, testClusterID, "", "")
+			container := deploy.Spec.Template.Spec.Containers[0]
+			Expect(container.Env).To(ConsistOf(
+				v1.EnvVar{Name: "FUNC_BINARY_SOURCE", Value: "https://mirror.openshift.com/pub/cgw/serverless-functions/1.0.0/func-linux-amd64.tar.gz"},
+				v1.EnvVar{Name: "FUNC_BINARY_SUBPATH", Value: "dist/func"},
+			))
+		})
+
+		It("should inject only FUNC_BINARY_SOURCE when no subpath is configured", func() {
+			reconciler.FuncBinarySource = "https://example.com/func-linux-amd64"
+			reconciler.FuncBinarySubpath = ""
+			deploy := reconciler.buildDeployment(testAPIServerURL, testClusterID, "", "")
+			container := deploy.Spec.Template.Spec.Containers[0]
+			Expect(container.Env).To(ConsistOf(
+				v1.EnvVar{Name: "FUNC_BINARY_SOURCE", Value: "https://example.com/func-linux-amd64"},
+			))
+		})
 	})
 
 	Context("buildService", func() {
@@ -511,6 +536,10 @@ var _ = Describe("ConsolePlugin Controller", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(deploy.Spec.Template.Spec.Containers[0].Image).To(Equal(testImage))
 			Expect(deploy.Spec.Template.Spec.Containers[0].Args).To(ContainElement("--external-api-server-url=" + testAPIServerURL))
+			Expect(deploy.Spec.Template.Spec.Containers[0].Env).To(ConsistOf(
+				v1.EnvVar{Name: "FUNC_BINARY_SOURCE", Value: testBinarySource},
+				v1.EnvVar{Name: "FUNC_BINARY_SUBPATH", Value: testBinarySubpath},
+			))
 
 			svc, err := getService()
 			Expect(err).NotTo(HaveOccurred())
@@ -560,6 +589,27 @@ var _ = Describe("ConsolePlugin Controller", func() {
 
 			_, err = getRoleBinding()
 			Expect(apierrors.IsNotFound(err)).To(BeTrue())
+		})
+
+		It("should fail reconciliation when the plugin is enabled but no binary source is configured", func() {
+			createConfigMap(map[string]string{consolePluginConfigKey: "true"})
+			reconciler.FuncBinarySource = ""
+
+			_, err := doReconcile()
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("FUNC_BINARY_SOURCE"))
+
+			_, err = getDeployment()
+			Expect(apierrors.IsNotFound(err)).To(BeTrue())
+		})
+
+		It("should not fail reconciliation when the plugin is disabled and no binary source is configured", func() {
+			createConfigMap(map[string]string{consolePluginConfigKey: "false"})
+			reconciler.FuncBinarySource = ""
+
+			result, err := doReconcile()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result).To(Equal(reconcile.Result{}))
 		})
 
 		It("should not error when deleting non-existent resources", func() {

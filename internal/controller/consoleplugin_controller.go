@@ -76,6 +76,8 @@ type ConsolePluginReconciler struct {
 	OperatorNamespace  string
 	ConsolePluginImage string
 	PodName            string
+	FuncBinarySource   string
+	FuncBinarySubpath  string
 
 	ownerInfoResolved  bool
 	deploymentOwnerRef *metav1.OwnerReference
@@ -97,6 +99,12 @@ func (r *ConsolePluginReconciler) Reconcile(ctx context.Context, _ ctrl.Request)
 	}
 
 	if enabled {
+		if r.FuncBinarySource == "" {
+			err := fmt.Errorf("console plugin is enabled but the operator has no func binary source configured: set FUNC_BINARY_SOURCE on the operator deployment, the plugin refuses to start without it")
+			logger.Error(err, "Refusing to deploy console plugin without a func binary source")
+			return ctrl.Result{}, err
+		}
+
 		apiServerURL, err := r.getAPIServerURL(ctx)
 		if err != nil {
 			logger.Error(err, "Failed to get API server URL from Infrastructure CR")
@@ -520,6 +528,14 @@ func (r *ConsolePluginReconciler) buildDeployment(apiServerURL, clusterID, ghApi
 		args = append(args, fmt.Sprintf("--workflow-polling-interval=%s", workflowPollingInterval))
 	}
 
+	var env []v1.EnvVar
+	if r.FuncBinarySource != "" {
+		env = append(env, v1.EnvVar{Name: "FUNC_BINARY_SOURCE", Value: r.FuncBinarySource})
+		if r.FuncBinarySubpath != "" {
+			env = append(env, v1.EnvVar{Name: "FUNC_BINARY_SUBPATH", Value: r.FuncBinarySubpath})
+		}
+	}
+
 	return &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      consolePluginName,
@@ -558,6 +574,7 @@ func (r *ConsolePluginReconciler) buildDeployment(apiServerURL, clusterID, ghApi
 							Image:           r.ConsolePluginImage,
 							ImagePullPolicy: v1.PullIfNotPresent,
 							Args:            args,
+							Env:             env,
 							Ports: []v1.ContainerPort{
 								{
 									ContainerPort: consolePluginPortInt32,

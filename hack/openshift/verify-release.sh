@@ -98,6 +98,15 @@
 #        B2  the functions operator CSV in openshift-operators succeeded
 #        B3  the func inside the running operator image embeds the expected
 #            utils and kafka digests (operator and CLI agree)
+#        B4  the operator's deployments and the console plugin run images listed
+#            in the installed CSV's relatedImages; the plugin runs the CSV's
+#            CONSOLE_PLUGIN_IMAGE
+#        B5  every image the running operator's func references (utils, kafka
+#            adapter, Tekton task images, S2I builders) is listed in
+#            relatedImages: disconnected installs mirror only that list
+#            (FAILS until SRVOCF-1268)
+#        B6  (staged) the installed CSV is the staged bundle's: same name and
+#            images
 #   c  Operator e2e suite (test/e2e) against the release candidate, opt-in: it
 #      installs Gitea and OpenShift Pipelines if missing; the suite takes ~5 min:
 #        C0  Gitea and Pipelines present (installed with prepare-ocp-cluster.sh)
@@ -109,6 +118,9 @@
 #        C3  (warning) the suite's pods pull only Red Hat images, besides the
 #            function images the suite built
 #        C4  the function pods ran with the requested deployer (--e2e-deployer)
+#        C5  every image the suite's builds and deploys pulled is listed in the
+#            CSV relatedImages (besides the suite's function images and the
+#            images OpenShift Pipelines injects); FAILS until SRVOCF-1268
 #   d  Plugin flow with real GitHub Actions, through the console plugin
 #      backend's REST API (the endpoints the UI calls), as a test ServiceAccount:
 #        D0  setup: plugin backend reachable, GitHub token valid; a warning if
@@ -344,7 +356,7 @@ EXP_UTILS="" EXP_KAFKA="" EXP_VERSION="" EXP_BINARY_URL=""
 declare -A EXP_BUILDERS=()
 # Resolved in staged mode; recorded in the report.
 CLI_ARTIFACTS_IMAGE="" CLI_ARTIFACTS_PINNED="" FUNCTIONS_REF=""
-BUNDLE_IMAGE="" BUNDLE_PINNED="" CSV_NAME="" OPERATOR_IMAGE=""
+BUNDLE_IMAGE="" BUNDLE_PINNED="" CSV_NAME="" OPERATOR_IMAGE="" BUNDLE_CSV_FILE=""
 
 function load_expected() {
   local file="$1" lang
@@ -673,6 +685,7 @@ function check_bundle() {
     return 0
   fi
   CSV_NAME="$(yq -r '.metadata.name' "$csv")"
+  BUNDLE_CSV_FILE="$csv"
   echo "CSV:                 ${CSV_NAME}"
 
   # A6 for the whole bundle: every image it references is staged.
@@ -696,7 +709,7 @@ function check_bundle() {
   check_embedded_refs A7 operator "${dir}/operator.refs"
 }
 
-function stage_a() {
+function stage_a_image_consistency_check() {
   header_text "Stage A: image reference consistency (${MODE} mode)"
   echo "expected: utils ${EXP_UTILS}"
   echo "          kafka ${EXP_KAFKA}"
@@ -1066,7 +1079,7 @@ function check_env_vars() {
   fi
 }
 
-function stage_d() {
+function stage_d_plugin_flow_check() {
   header_text "Stage D: plugin flow with GitHub Actions (${RUNTIME})"
   local suffix secret_value plain_value code body sha1 sha2 rev1 rev2 img1 img2 marker changed workflow run1_started
   suffix="$(head -c 4096 /dev/urandom | LC_ALL=C tr -dc 'a-z0-9' | head -c 6)"
@@ -1310,9 +1323,9 @@ function pull_location() {
   echo "${mirror}@${ref#*@}"
 }
 
-function stage_b() {
+function stage_b_installed_operator_check() {
   header_text "Stage B: installed operator (${MODE} mode)"
-  local want phase dir="${WORKDIR}/cluster" location
+  local want phase
   CLUSTER_OK=false
   case "$MODE" in dev) want=konflux ;; staged) want=stage ;; esac
 
@@ -1349,9 +1362,23 @@ function stage_b() {
     echo "release func URL:    ${EXP_BINARY_URL:-<unknown: CSV has no version>} (expected in the workflow, D2)"
   fi
 
-  # B3: the func inside the running operator embeds the expected images (the
-  # operator and the CLI agree). Read from the image the cluster runs, pulled
-  # from where this mode's mirror points.
+  check_running_operator_func
+  CLUSTER_CSV_FILE="${WORKDIR}/cluster/csv.json"
+  if ! oc get csv "$CLUSTER_CSV" -n "$OPERATOR_NS" -o json >"$CLUSTER_CSV_FILE" 2>/dev/null; then
+    record b B4 fail "installed CSV readable" "csv/${CLUSTER_CSV}" "oc get csv failed"
+    return 0
+  fi
+  CLUSTER_RELATED="$(jq -r '.spec.relatedImages[]?.image' "$CLUSTER_CSV_FILE" | sort -u)"
+  check_workloads_listed
+  check_func_images_listed
+  check_csv_matches_bundle
+}
+
+# B3: the func inside the running operator embeds the expected images (the
+# operator and the CLI agree). Read from the image the cluster runs, pulled
+# from where this mode's mirror points.
+function check_running_operator_func() {
+  local dir="${WORKDIR}/cluster" location
   CLUSTER_OPERATOR_IMAGE="$(oc get deployment "$OPERATOR_DEPLOYMENT" -n "$OPERATOR_NS" \
     -o jsonpath='{.spec.template.spec.containers[?(@.name=="manager")].image}' 2>/dev/null)"
   if [ -z "$CLUSTER_OPERATOR_IMAGE" ]; then
@@ -1372,6 +1399,126 @@ function stage_b() {
   fi
   scan_release_refs "${dir}/operator/func" "${dir}/operator.refs"
   check_embedded_refs B3 "running operator" "${dir}/operator.refs" b
+}
+
+# ---------------------------------------------------------------------------
+# relatedImages: the CSV's list of every image the product uses. Disconnected
+# installs mirror exactly that list (oc-mirror), so an image used but not listed
+# is missing there. The list is incomplete for TP1: SRVOCF-1268.
+# ---------------------------------------------------------------------------
+
+CLUSTER_CSV_FILE="" CLUSTER_RELATED=""
+RELATED_TICKET="SRVOCF-1268"
+
+# Image refs a CSV declares: deployment containers, and env values that are
+# image refs (the operator deploys the console plugin from CONSOLE_PLUGIN_IMAGE).
+# args: <csv file (yaml or json)>
+function csv_images() {
+  yq -r '[.spec.install.spec.deployments[].spec.template.spec.containers[] |
+      (.image, (.env[]? | select((.value // "") | test("@sha256:[0-9a-f]{64}$")) | .value))] | unique | .[]' "$1"
+}
+
+# args: <id> <stage> <label> <image> <where it is used>
+function check_listed() {
+  local id="$1" stage="$2" label="$3" image="$4" where="$5" name
+  name="${image##*/}"; name="${name%@*}"
+  if grep -qxF "$image" <<<"$CLUSTER_RELATED"; then
+    record "$stage" "$id" pass "[${label}] ${name} listed in the CSV relatedImages"
+  elif [[ "$image" != *@sha256:* ]]; then
+    record "$stage" "$id" fail "[${label}] ${name} listed in the CSV relatedImages" "$image (by digest)" \
+      "not listed; referenced without a digest" "used by ${where}; needs a digest pin to be listed: ${RELATED_TICKET}"
+  else
+    record "$stage" "$id" fail "[${label}] ${name} listed in the CSV relatedImages" "$image" "not listed" \
+      "used by ${where}; a disconnected install would not mirror it: ${RELATED_TICKET}"
+  fi
+}
+
+# B4: the product's workloads run images the installed CSV lists: the CSV's
+# deployments (created by OLM) and the console plugin (created by the operator
+# from CONSOLE_PLUGIN_IMAGE, so not guaranteed by OLM).
+function check_workloads_listed() {
+  local deploy image want
+  for deploy in $(jq -r '.spec.install.spec.deployments[].name' "$CLUSTER_CSV_FILE") "$PLUGIN_SVC"; do
+    while read -r image; do
+      [ -n "$image" ] || continue
+      check_listed B4 b "$deploy" "$image" "deployment/${deploy}"
+    done < <(oc get deployment "$deploy" -n "$OPERATOR_NS" -o json 2>/dev/null \
+      | jq -r '((.spec.template.spec.initContainers // []) + .spec.template.spec.containers)[].image' | sort -u)
+  done
+  want="$(jq -r '[.spec.install.spec.deployments[].spec.template.spec.containers[].env[]? |
+    select(.name == "CONSOLE_PLUGIN_IMAGE") | .value][0] // empty' "$CLUSTER_CSV_FILE")"
+  image="$(oc get deployment "$PLUGIN_SVC" -n "$OPERATOR_NS" \
+    -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || true)"
+  if [ -z "$want" ]; then
+    record b B4 fail "console plugin image declared in the CSV" "CONSOLE_PLUGIN_IMAGE on the operator" "not set"
+  elif [ "$image" = "$want" ]; then
+    record b B4 pass "console plugin runs the CSV's CONSOLE_PLUGIN_IMAGE"
+  else
+    record b B4 fail "console plugin runs the CSV's CONSOLE_PLUGIN_IMAGE" "$want" "${image:-no deployment/${PLUGIN_SVC}}" \
+      "the operator deploys another plugin image than the CSV declares"
+  fi
+}
+
+# B5: the images the running operator's func references (utils, kafka
+# adapter, Tekton task images pinned by digest, S2I builders) are listed. The
+# cluster pulls them at build and deploy time.
+function check_func_images_listed() {
+  local refs="${WORKDIR}/cluster/operator.refs" image lang
+  if [ ! -s "$refs" ]; then
+    record b B5 skip "images referenced by the operator's func listed in relatedImages" "" "" "the operator's func could not be read (B3)"
+    return 0
+  fi
+  while read -r image; do
+    [ -n "$image" ] || continue
+    check_listed B5 b "operator func" "$image" "func (builds, deploys)"
+  done <"$refs"
+  for lang in $(printf '%s\n' "${!EXP_BUILDERS[@]}" | sort); do
+    check_listed B5 b "operator func" "${EXP_BUILDERS[$lang]}" "func (S2I ${lang} builds)"
+  done
+}
+
+# B6 (staged): the installed CSV is the staged bundle's: same name, same
+# images. A cluster installed from an older staged bundle fails here even when
+# the func references did not change between the builds.
+function check_csv_matches_bundle() {
+  if [ "$MODE" != staged ]; then
+    record b B6 skip "installed CSV is the staged bundle's" "" "" "dev mode: the CSV comes from the installed catalog"
+    return 0
+  fi
+  if [ -z "$BUNDLE_CSV_FILE" ]; then
+    load_bundle_csv || return 0
+  fi
+  local want got
+  if [ "$CLUSTER_CSV" != "$CSV_NAME" ]; then
+    record b B6 fail "installed CSV is the staged bundle's" "$CSV_NAME" "$CLUSTER_CSV"
+    return 0
+  fi
+  want="$( { csv_images "$BUNDLE_CSV_FILE"; yq -r '.spec.relatedImages[]?.image' "$BUNDLE_CSV_FILE"; } | sort -u)"
+  got="$( { csv_images "$CLUSTER_CSV_FILE"; printf '%s\n' "$CLUSTER_RELATED"; } | sort -u)"
+  if [ "$want" = "$got" ]; then
+    record b B6 pass "installed CSV is the staged bundle's (${CSV_NAME}, same images)"
+  else
+    record b B6 fail "installed CSV is the staged bundle's (same images)" \
+      "$(comm -23 <(echo "$want") <(echo "$got") | paste -sd' ' -)" \
+      "$(comm -13 <(echo "$want") <(echo "$got") | paste -sd' ' -)" "expected: only in the staged bundle; actual: only on the cluster"
+  fi
+}
+
+# The staged bundle's CSV, for B6 when stage a did not run.
+function load_bundle_csv() {
+  local dir="${WORKDIR}/bundle" info
+  if ! info="$(skopeo --command-timeout 60s inspect --authfile "$REGISTRY_AUTHFILE" "docker://${BUNDLE_IMAGE}" 2>&1)"; then
+    record b B6 fail "staged bundle readable" "$BUNDLE_IMAGE" "$(tail -n 1 <<<"$info" | sed 's/.*msg=//')"
+    return 1
+  fi
+  BUNDLE_PINNED="$(pin_ref "$BUNDLE_IMAGE" "$(jq -r '.Digest' <<<"$info")")"
+  if ! extract_from_image "$BUNDLE_PINNED" /manifests/ "${dir}/manifests"; then
+    record b B6 fail "staged bundle manifests extracted" "/manifests/" "$(tail -n 1 "${dir}/manifests.log")"
+    return 1
+  fi
+  BUNDLE_CSV_FILE="$(find "${dir}/manifests" -name '*clusterserviceversion.yaml' | head -n 1)"
+  [ -n "$BUNDLE_CSV_FILE" ] || { record b B6 fail "staged bundle contains a CSV" "*clusterserviceversion.yaml" "none"; return 1; }
+  CSV_NAME="$(yq -r '.metadata.name' "$BUNDLE_CSV_FILE")"
 }
 
 # ---------------------------------------------------------------------------
@@ -1531,7 +1678,7 @@ function check_suite_deployer() {
   fi
 }
 
-function stage_c() {
+function stage_c_operator_e2e_check() {
   header_text "Stage C: operator e2e suite (${MODE} mode, ${E2E_DEPLOYER} deployer)"
   stage_c_preconditions || return 0
 
@@ -1565,6 +1712,28 @@ function stage_c() {
   check_suite_utils_images "$images"
   check_suite_foreign_images "$images"
   check_suite_deployer "$images"
+  check_suite_images_listed "$images"
+}
+
+# C5: every image the suite's builds and deploys pulled is listed in the CSV
+# relatedImages, except the function images the suite built and the images
+# OpenShift Pipelines injects into task pods (they come with Pipelines).
+function check_suite_images_listed() {
+  local images="$1" image
+  if [ -z "$CLUSTER_RELATED" ]; then
+    record c C5 skip "build images listed in the CSV relatedImages" "" "" "the installed CSV was not read (stage b)"
+    return 0
+  fi
+  local used
+  used="$(awk -v own="${E2E_REGISTRY}/" 'index($3, own) != 1 {print $3}' "$images" 2>/dev/null \
+    | grep -vE '^registry\.redhat\.io/openshift-pipelines/pipelines-' | sort -u || true)"
+  if [ -z "$used" ]; then
+    record c C5 skip "build images listed in the CSV relatedImages" "" "" "no build or deploy pods were recorded"
+    return 0
+  fi
+  while read -r image; do
+    check_listed C5 c "on-cluster builds" "$image" "on-cluster builds and deploys"
+  done <<<"$used"
 }
 
 # ---------------------------------------------------------------------------
@@ -1578,6 +1747,7 @@ function write_report() {
     --arg cli "$CLI_ARTIFACTS_PINNED" --arg ref "$FUNCTIONS_REF" --arg bundle "$BUNDLE_PINNED" \
     --arg csv "$CSV_NAME" --arg operator "$OPERATOR_IMAGE" \
     --arg b_source "$CLUSTER_SOURCE" --arg b_csv "$CLUSTER_CSV" --arg b_operator "$CLUSTER_OPERATOR_IMAGE" \
+    --arg b_related "$CLUSTER_RELATED" \
     --arg c_deployer "$E2E_DEPLOYER" --arg c_registry "$E2E_REGISTRY" \
     --arg ns "$TEST_NAMESPACE" --arg repo "${GITHUB_OWNER:+${GITHUB_OWNER}/${D_NAME}}" --arg runtime "$RUNTIME" --arg binary_url "$EXP_BINARY_URL" \
     'def opt: if . == "" then null else . end;
@@ -1595,7 +1765,7 @@ function write_report() {
          bundle_image: ($bundle | opt),
          csv: ($csv | opt),
          operator_image: ($operator | opt),
-         stage_b: (if $b_source == "" then null else {cluster_image_source: $b_source, csv: ($b_csv | opt), operator_image: ($b_operator | opt)} end),
+         stage_b: (if $b_source == "" then null else {cluster_image_source: $b_source, csv: ($b_csv | opt), operator_image: ($b_operator | opt), related_images: ($b_related | split("\n") | map(select(. != "")))} end),
          stage_c: (if $c_registry == "" then null else {deployer: $c_deployer, registry: $c_registry} end),
          stage_d: (if $ns == "" then null else {namespace: $ns, repository: ($repo | opt), runtime: $runtime, expected_binary_source: ($binary_url | opt)} end)
        },
@@ -1797,23 +1967,23 @@ function run() {
     CURRENT_STAGE="$stage"
     case "$stage" in
       a)
-        stage_a ;;
+        stage_a_image_consistency_check ;;
       b)
-        stage_b ;;
+        stage_b_installed_operator_check ;;
       c)
         if [ "$CLUSTER_OK" = false ]; then
           record c C0 skip "operator e2e suite" "" "" "the installed operator failed stage B"; continue
         fi
         mkdir -p "${report%.json}-logs"
         RUN_LOG_DIR="$(cd "${report%.json}-logs" && pwd)"   # absolute: stage C runs ginkgo from the repo root
-        stage_c ;;
+        stage_c_operator_e2e_check ;;
       d)
         if [ "$CLUSTER_OK" = false ]; then
           record d D0 skip "plugin flow" "" "" "the installed operator failed stage B"; continue
         fi
         mkdir -p "${report%.json}-logs"
         RUN_LOG_DIR="$(cd "${report%.json}-logs" && pwd)"   # absolute: stage C runs ginkgo from the repo root
-        stage_d
+        stage_d_plugin_flow_check
         [ "$PF_RESTARTS" -eq 0 ] || record d D0 warn "plugin backend port-forward stayed up" "no restart" \
           "restarted ${PF_RESTARTS} time(s)" "the results are valid; frequent restarts point at plugin pod restarts or network trouble"
         if [ "$KEEP" = true ] && [ "$D_CLEANUP_PENDING" = true ]; then

@@ -132,11 +132,15 @@ directory and stage D's repository and namespace for debugging).
 | B1 | the cluster pulls release images from the mode's source | the cluster was installed for another mode (or mixes Konflux and stage mirrors) |
 | B2 | the operator CSV succeeded | the operator is not installed or not healthy |
 | B3 | the running operator's `func` embeds the expected images | operator and CLI come from different builds |
+| B4 | the operator's deployments and the console plugin run images listed in the installed CSV's `relatedImages`; the plugin runs the CSV's `CONSOLE_PLUGIN_IMAGE` | the cluster runs an image the CSV does not declare |
+| B5 | every image the operator's `func` references (utils, kafka adapter, Tekton task images, S2I builders) is listed in `relatedImages` | a disconnected install would not mirror it (`oc-mirror` copies exactly that list) |
+| B6 | (staged) the installed CSV is the staged bundle's: same name and images | the cluster was installed from another bundle |
 | C0 | Gitea and OpenShift Pipelines present (installed if missing) | the suite cannot run |
 | C1 | one result per e2e spec | a product or suite failure; see the logs |
 | C2 | on-cluster builds used the release utils image | the client or operator `func` carries another utils image |
 | C3 | (warning) on-cluster builds pull only Red Hat images | something is pulled from outside Red Hat registries (disconnected clusters break) |
 | C4 | functions ran with the requested deployer | the deployer setting did not reach the deployment |
+| C5 | every image builds and deploys pulled is listed in `relatedImages` (besides the suite's function images and the images OpenShift Pipelines injects) | a disconnected install would not mirror it |
 | D0 | plugin reachable, GitHub token valid; warning if the plugin port-forward was restarted | setup problem; a warning alone does not invalidate the results |
 | D1 | token stored, function created through the plugin | plugin backend or GitHub problem |
 | D2 | the generated workflow uses s2i and downloads `func` from the release tarball URL | the plugin generates the wrong workflow, or the operator configures another URL |
@@ -148,8 +152,8 @@ directory and stage D's repository and namespace for debugging).
 | D9 | env vars (plain and secret-backed) in the spec and in the running function | env var handling is broken |
 
 Failures caused by an open ticket name the ticket in their note. As of TP1 development, these fail by design
-until the tickets land: **D2, D6** (SRVOCF-1246: the workflow still installs the upstream `func`) and **D7**
-(SRVOCF-1145).
+until the tickets land: **D2, D6** (SRVOCF-1246: the workflow still installs the upstream `func`), **D7**
+(SRVOCF-1145), and **B5, C5** for the images not yet in `relatedImages` (SRVOCF-1268).
 
 Until functions-dev/func-operator#319 reaches this repository (through the upstream sync), the e2e suite looks
 for the operator in `func-operator-system`: in **C1** the two `Manager` specs ("should run successfully", "with

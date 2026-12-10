@@ -4,7 +4,7 @@
 ARG FUNC_CLI_IMG=quay.io/redhat-user-workloads/ocp-serverless-tenant/functions-func@sha256:2d5dd5e5f5efd1f69ad0e9fb74305497358345852eeb36e5ca299f2ffb19521e
 
 ARG GO_BUILDER=registry.ci.openshift.org/openshift/release:rhel-9-release-golang-1.26-openshift-5.0
-ARG GO_RUNTIME=registry.access.redhat.com/ubi9/ubi-minimal@sha256:d529488be6796da23a6957df54c1ba7319372de0b1e35f941626998ccdbcfa2b
+ARG GO_RUNTIME=registry.access.redhat.com/ubi9/ubi-minimal@sha256:969c614c9128a36df6652a1b2a4e8cd20f3bb8ee0e95b4a2942389d374e82d74
 
 # Build the manager binary
 FROM $GO_BUILDER AS builder

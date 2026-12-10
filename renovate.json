@@ -15,7 +15,8 @@
       "matchDatasources": ["docker"],
       "enabled": false,
       "matchPackageNames": [
-        "/^registry\\.ci\\.openshift\\.org//"
+        "/^registry\\.ci\\.openshift\\.org//",
+        "quay.io/redhat-user-workloads/ocp-serverless-tenant/functions-func"
       ]
     }
   ]

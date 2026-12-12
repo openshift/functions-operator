@@ -35,6 +35,7 @@ metadata:
     console.openshift.io/plugins: '["console-functions-plugin"]'
     operatorframework.io/suggested-namespace: openshift-serverless-functions
     operators.openshift.io/valid-subscription: '["OpenShift Container Platform", "OpenShift Platform Plus"]'
+    operators.openshift.io/tech-preview: "true"
     features.operators.openshift.io/disconnected: "false"
     features.operators.openshift.io/fips-compliant: "false"
     features.operators.openshift.io/proxy-aware: "false"
@@ -60,6 +61,8 @@ spec:
         name: objectbucketsources.sources.functions.dev
         version: v1alpha1
   description: |-
+    > **Important:** Red Hat OpenShift Serverless Functions is a Technology Preview feature only. Technology Preview features are not supported with Red Hat production service level agreements (SLAs) and might not be functionally complete. Red Hat does not recommend using them in production. These features provide early access to upcoming product features, enabling customers to test functionality and provide feedback during the development process.
+
     The Red Hat OpenShift Serverless Functions Operator provides
     - an operator for managing Serverless Functions runtimes, using the Functions CRD
     - an OpenShift Console plugin to deploy and manage Functions

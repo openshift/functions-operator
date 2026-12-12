@@ -262,7 +262,7 @@ ICON_BASE64="PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzOCI
 
 export DESCRIPTION
 read -r -d '' DESCRIPTION <<'DESCEOF' || true
-Serverless Functions Operator provides
+The Red Hat OpenShift Serverless Functions Operator provides
 - an operator for managing Serverless Functions runtimes, using the Functions CRD
 - an OpenShift Console plugin to deploy and manage Functions
 - event sources for triggering functions.
@@ -278,7 +278,7 @@ For documentation on OpenShift Serverless, see:
 DESCEOF
 
 yq eval -i "
-  .spec.displayName = \"Serverless Functions Operator\" |
+  .spec.displayName = \"Red Hat OpenShift Serverless Functions\" |
   .spec.icon[0].base64data = \"${ICON_BASE64}\" |
   .spec.icon[0].mediatype = \"image/svg+xml\" |
   .spec.keywords = [\"eventing\", \"faas\", \"functions\", \"scale\", \"serverless\", \"serving\", \"zero\"] |

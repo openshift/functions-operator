@@ -238,6 +238,7 @@ yq eval -i '
 # Add required annotations
 yq eval -i '
   .metadata.annotations."operators.openshift.io/valid-subscription" = "[\"OpenShift Container Platform\", \"OpenShift Platform Plus\"]" |
+  .metadata.annotations."operators.openshift.io/tech-preview" = "true" |
   .metadata.annotations."features.operators.openshift.io/disconnected" = "false" |
   .metadata.annotations."features.operators.openshift.io/fips-compliant" = "false" |
   .metadata.annotations."features.operators.openshift.io/proxy-aware" = "false" |
@@ -262,6 +263,8 @@ ICON_BASE64="PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzOCI
 
 export DESCRIPTION
 read -r -d '' DESCRIPTION <<'DESCEOF' || true
+> **Important:** Red Hat OpenShift Serverless Functions is a Technology Preview feature only. Technology Preview features are not supported with Red Hat production service level agreements (SLAs) and might not be functionally complete. Red Hat does not recommend using them in production. These features provide early access to upcoming product features, enabling customers to test functionality and provide feedback during the development process.
+
 The Red Hat OpenShift Serverless Functions Operator provides
 - an operator for managing Serverless Functions runtimes, using the Functions CRD
 - an OpenShift Console plugin to deploy and manage Functions

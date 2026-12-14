@@ -16,13 +16,16 @@
 #
 #   run [options]
 #       Run the selected stages and write a JSON report.
-#         --mode dev|staged          where the release artifacts come from (default: dev)
+#         --mode dev|staged|released where the release artifacts come from (default: dev)
 #         --stages <list>            comma-separated stages (default: a,d; b is
 #                                    added before c and d)
 #         --report <file>            JSON report path (default: ./verify-release-report.json)
 #         --func-bin <path>          additionally check a local func binary (e.g. a
 #                                    source build); later stages then use it
 #                                    instead of the tarball's
+#         --check-published           also verify the published tarball against
+#                                    the release's (B9; post-release mode; env
+#                                    CHECK_PUBLISHED_TARBALL=true for CI)
 #         --keep                     keep the work directory (downloads) for debugging
 #         --junit <file>             also write the results as JUnit XML (for CI)
 #       dev mode (release candidate builds, before staging):
@@ -52,6 +55,11 @@
 #                                    (${CGW_BASE_URL}/<version>/func-linux-amd64.tar.gz).
 #                                    The tarball under test always comes from
 #                                    the CLI artifacts image (CGW publishes it)
+#       released mode (after the release, operator installed from redhat-operators
+#       with install-release.sh --mode released): the staged artifacts stay the
+#       reference, so B6 shows the release is what was verified on stage; the
+#       options are the staged ones. B1 expects the cluster to pull from
+#       registry.redhat.io (no mirror), and --check-published (B9) is on.
 #
 #       stage d (needs a cluster prepared by install-release.sh, oc logged in):
 #         --github-token-file <file> fine-grained GitHub PAT (required); permissions:
@@ -107,6 +115,12 @@
 #            (FAILS until SRVOCF-1268)
 #        B6  (staged) the installed CSV is the staged bundle's: same name and
 #            images
+#        B7  (warning) every relatedImages entry is used by the product: a
+#            leftover is a stale entry, or usage these checks do not exercise
+#        B8  the operator's FUNC_BINARY_SOURCE matches the CSV's (warns when
+#            an install-release.sh --func-binary-source override is in play)
+#        B9  (--check-published) the published func tarball is downloadable
+#            and identical to the release's (sha256); post-release mode
 #   c  Operator e2e suite (test/e2e) against the release candidate, opt-in: it
 #      installs Gitea and OpenShift Pipelines if missing; the suite takes ~5 min:
 #        C0  Gitea and Pipelines present (installed with prepare-ocp-cluster.sh)
@@ -129,13 +143,13 @@
 #            secret and workflow made by the plugin), with a plain and a
 #            secret-backed env var
 #        D2  generated workflow: s2i builder, and it installs func from the
-#            release tarball URL (dev: --func-binary-url or the expected file's;
-#            staged: the CGW URL for the installed version, or --func-binary-url)
-#            (FAILS until SRVOCF-1246: the plugin installs the upstream func)
+#            expected tarball URL: the operator's FUNC_BINARY_SOURCE (what the
+#            plugin actually uses; an install-time override shows up there),
+#            else --func-binary-url, else the expected file's / the derived
+#            CGW URL
 #        D3  first workflow run (the plugin's scaffold commit) succeeds; the
-#            function answers. Works for both deployers: knative (today, and
-#            after SRVOCF-1246, which pins deployer: knative via SRVOCF-1261)
-#            and raw (the productized func's default when nothing is pinned); a
+#            function answers. Works for both deployers: knative (the plugin
+#            pins deployer: knative, SRVOCF-1261) and raw (the productized func's default when nothing is pinned); a
 #            raw function without a Route is reached through a port-forward and
 #            reported as a warning
 #            If the workflow's tarball URL does not answer (a CGW URL before the
@@ -143,7 +157,7 @@
 #        D5  source change committed through the plugin: run succeeds, new
 #            revision, new image, new response
 #        D6  the in-cluster dialer pods pulled the release utils image
-#            (FAILS until SRVOCF-1246, naming the upstream image it saw)
+#            (names the upstream image if it saw one)
 #        D7  no "failed to sync Function CR" in the run logs (FAILS until SRVOCF-1145)
 #        D8  cleanup, checked: stored token, GitHub repo, namespace
 #        D9  env vars in the service spec and inside the running function
@@ -379,7 +393,7 @@ function load_expected() {
 # for every staged build so far; if that ever breaks, A1/A2 fail visibly.
 function resolve_cli_artifacts() {
   local info
-  info="$(skopeo --command-timeout 60s inspect --authfile "$REGISTRY_AUTHFILE" \
+  info="$(skopeo --command-timeout 60s inspect --no-tags --authfile "$REGISTRY_AUTHFILE" \
     "docker://${CLI_ARTIFACTS_IMAGE}" 2>&1)" \
     || die "cannot inspect ${CLI_ARTIFACTS_IMAGE}: $(tail -n 1 <<<"$info" | sed 's/.*msg=//')"
   FUNCTIONS_REF="$(jq -r '.Labels."vcs-ref" // ""' <<<"$info")"
@@ -427,7 +441,7 @@ function resolve_from_cluster() {
   fi
   [ -n "$FUNCTIONS_REF" ] || die "cannot resolve openshift/functions commit ${short}: no Konflux CLI artifacts tag, and the GitHub API did not answer"
   CLI_ARTIFACTS_IMAGE="${cli_repo}:${FUNCTIONS_REF}"
-  info="$(skopeo --command-timeout 60s inspect --no-creds "docker://${CLI_ARTIFACTS_IMAGE}" 2>&1)" \
+  info="$(skopeo --command-timeout 60s inspect --no-tags --no-creds "docker://${CLI_ARTIFACTS_IMAGE}" 2>&1)" \
     || die "no Konflux CLI artifacts build for ${FUNCTIONS_REF}: $(tail -n 1 <<<"$info" | sed 's/.*msg=//')"
   CLI_ARTIFACTS_PINNED="$(pin_ref "$CLI_ARTIFACTS_IMAGE" "$(jq -r '.Digest' <<<"$info")")"
   echo "operator image:      ${CLUSTER_OPERATOR_IMAGE}"
@@ -553,7 +567,7 @@ function check_binary() {
     fi
   done
 
-  if [ "$MODE" = staged ]; then
+  if staged_like; then
     check_digests_on_stage "$label" "$refs_file"
   else
     check_digests_in_konflux "$label" "$refs_file"
@@ -669,7 +683,7 @@ function check_tarball() {
 function check_bundle() {
   local dir="${WORKDIR}/bundle" info csv ref
   mkdir -p "$dir"
-  if ! info="$(skopeo --command-timeout 60s inspect --authfile "$REGISTRY_AUTHFILE" "docker://${BUNDLE_IMAGE}" 2>&1)"; then
+  if ! info="$(skopeo --command-timeout 60s inspect --no-tags --authfile "$REGISTRY_AUTHFILE" "docker://${BUNDLE_IMAGE}" 2>&1)"; then
     record a A7 fail "bundle image readable" "$BUNDLE_IMAGE" "$(tail -n 1 <<<"$info" | sed 's/.*msg=//')"
     return 0
   fi
@@ -717,7 +731,7 @@ function stage_a_image_consistency_check() {
   # for release verification the tarball is the artifact under test.
   [ -z "$LOCAL_FUNC_BIN" ] || check_binary "$LOCAL_FUNC_BIN" local
   check_tarball
-  [ "$MODE" != staged ] || check_bundle
+  ! staged_like || check_bundle
 }
 
 # ---------------------------------------------------------------------------
@@ -1153,16 +1167,22 @@ function stage_d_plugin_flow_check() {
   source="$(jq -r '.binarySource // empty' <<<"$install_with")"
   # The binary the workflow installs decides the utils image the dialer uses
   # (D6) and the deployer; it must be the productized tarball.
-  if [ -n "$source" ] && [ "$source" = "$EXP_BINARY_URL" ]; then
+  local expected
+  expected="$(expected_binary_source)"
+  if [ -n "$source" ] && [ -z "$expected" ]; then
+    record d D2 warn "workflow installs the productized func" "" "binarySource: ${source}" \
+      "no expected URL resolved (neither the operator's FUNC_BINARY_SOURCE nor --func-binary-url); the workflow's choice could not be verified"
+    productized=true
+  elif [ -n "$source" ] && [ "$source" = "$expected" ]; then
     record d D2 pass "workflow installs the productized func (${source})"
     productized=true
   elif [ -n "$source" ]; then
-    record d D2 fail "workflow installs the productized func" "binarySource: ${EXP_BINARY_URL:-<release tarball URL>}" \
+    record d D2 fail "workflow installs the productized func" "binarySource: ${expected}" \
       "binarySource: ${source}" "the workflow downloads a different func tarball than the release"
   else
-    record d D2 fail "workflow installs the productized func" "binarySource: ${EXP_BINARY_URL:-<productized tarball URL>}" \
+    record d D2 fail "workflow installs the productized func" "binarySource: ${expected:-<productized tarball URL>}" \
       "the UPSTREAM func ($(jq -r 'to_entries | map("\(.key): \(.value)") | join(", ")' <<<"$install_with"))" \
-      "the plugin does not generate the productized binary source yet: SRVOCF-1246"
+      "the plugin generated no productized binary source (regression of SRVOCF-1246?)"
   fi
   # A tarball URL that is not published yet makes the first run fail; say so
   # there instead of leaving a bare "failure".
@@ -1237,7 +1257,7 @@ function stage_d_plugin_flow_check() {
       "the push to the internal registry did not go through the in-cluster dialer"
   elif [ "$productized" = false ] && ! grep -qF "$RELEASE_REGISTRY/" <<<"$images"; then
     record d D6 fail "in-cluster dialer used the release utils image" "$EXP_UTILS" "the UPSTREAM utils image: ${images}" \
-      "the workflow installs the upstream func (D2), whose dialer is not the release image: SRVOCF-1246"
+      "the workflow installs the upstream func (D2), whose dialer is not the release image (regression of SRVOCF-1246?)"
   else
     record d D6 fail "in-cluster dialer used the release utils image" "$EXP_UTILS" "$images" \
       "the func the workflow runs embeds a different utils image than the release"
@@ -1296,6 +1316,9 @@ OPERATOR_NS="openshift-operators"
 OPERATOR_DEPLOYMENT="func-operator-controller-manager"
 CLUSTER_SOURCE="" CLUSTER_CSV="" CLUSTER_OPERATOR_IMAGE="" CLUSTER_OK=""
 
+# Staged and released modes share the reference: the staged artifacts.
+function staged_like() { [ "$MODE" = staged ] || [ "$MODE" = released ]; }
+
 # Where the cluster pulls the release images from, judged by the mirrors for
 # the utils repo in its ImageDigestMirrorSets: konflux (dev install), stage
 # (staged install), prod (no mirror), or mixed.
@@ -1314,7 +1337,7 @@ function cluster_image_source() {
 # (dev, per .tekton/images-mirror-set.yaml) or the stage registry (staged).
 function pull_location() {
   local ref="$1" mirror
-  if [ "$MODE" = staged ]; then
+  if staged_like; then
     to_stage "$ref"
     return 0
   fi
@@ -1327,7 +1350,7 @@ function stage_b_installed_operator_check() {
   header_text "Stage B: installed operator (${MODE} mode)"
   local want phase
   CLUSTER_OK=false
-  case "$MODE" in dev) want=konflux ;; staged) want=stage ;; esac
+  case "$MODE" in dev) want=konflux ;; staged) want=stage ;; released) want=prod ;; esac
 
   # B1: the cluster's install matches the mode.
   if ! CLUSTER_SOURCE="$(cluster_image_source)"; then
@@ -1337,8 +1360,10 @@ function stage_b_installed_operator_check() {
   if [ "$CLUSTER_SOURCE" != "$want" ]; then
     local hint="install the operator with install-release.sh --mode ${MODE}"
     [ "$CLUSTER_SOURCE" != mixed ] || hint="the cluster mirrors the release repos to both Konflux and stage: remove one ImageDigestMirrorSet"
-    [ "$MODE" = dev ] || [ "$CLUSTER_SOURCE" = mixed ] \
+    [ "$MODE" != staged ] || [ "$CLUSTER_SOURCE" = mixed ] \
       || hint="install the operator with install-release.sh --mode staged, on a cluster without the ${CLUSTER_SOURCE} install (the two would mix sources)"
+    [ "$MODE" != released ] || [ "$CLUSTER_SOURCE" = mixed ] \
+      || hint="install the operator with install-release.sh --mode released, on a cluster without the ${CLUSTER_SOURCE} mirror set (it redirects registry.redhat.io)"
     record b B1 fail "cluster pulls the release images from ${want} (${MODE} mode)" "$want" "$CLUSTER_SOURCE" "$hint"
     return 0
   fi
@@ -1355,12 +1380,14 @@ function stage_b_installed_operator_check() {
   fi
   record b B2 pass "functions operator installed in ${OPERATOR_NS} (${CLUSTER_CSV})"
   CLUSTER_OK=true
-  if [ "$MODE" = staged ] && [ -z "$EXP_BINARY_URL" ]; then
+  CLUSTER_BINARY_SOURCE="$(oc get deployment "$OPERATOR_DEPLOYMENT" -n "$OPERATOR_NS" \
+    -o jsonpath='{.spec.template.spec.containers[?(@.name=="manager")].env[?(@.name=="FUNC_BINARY_SOURCE")].value}' 2>/dev/null || true)"
+  if staged_like && [ -z "$EXP_BINARY_URL" ]; then
     local version
     version="$(oc get csv "$CLUSTER_CSV" -n "$OPERATOR_NS" -o jsonpath='{.spec.version}' 2>/dev/null)"
     [ -z "$version" ] || EXP_BINARY_URL="${CGW_BASE_URL}/${version}/func-linux-amd64.tar.gz"
-    echo "release func URL:    ${EXP_BINARY_URL:-<unknown: CSV has no version>} (expected in the workflow, D2)"
   fi
+  echo "func tarball URL:     $(expected_binary_source) (expected in the workflow, D2)"
 
   check_running_operator_func
   CLUSTER_CSV_FILE="${WORKDIR}/cluster/csv.json"
@@ -1369,8 +1396,13 @@ function stage_b_installed_operator_check() {
     return 0
   fi
   CLUSTER_RELATED="$(jq -r '.spec.relatedImages[]?.image' "$CLUSTER_CSV_FILE" | sort -u)"
+  USED_IMAGES_FILE="${WORKDIR}/cluster/used-images.txt"
+  : >"$USED_IMAGES_FILE"
   check_workloads_listed
   check_func_images_listed
+  check_related_unused
+  check_func_binary_source_consistency
+  check_published_tarball
   check_csv_matches_bundle
 }
 
@@ -1404,10 +1436,11 @@ function check_running_operator_func() {
 # ---------------------------------------------------------------------------
 # relatedImages: the CSV's list of every image the product uses. Disconnected
 # installs mirror exactly that list (oc-mirror), so an image used but not listed
-# is missing there. The list is incomplete for TP1: SRVOCF-1268.
+# is missing there (and a listed digest that differs from the one in use breaks
+# the install the same way). The list is incomplete for TP1: SRVOCF-1268.
 # ---------------------------------------------------------------------------
 
-CLUSTER_CSV_FILE="" CLUSTER_RELATED=""
+CLUSTER_CSV_FILE="" CLUSTER_RELATED="" USED_IMAGES_FILE="" CLUSTER_BINARY_SOURCE="" URL_OVERRIDE=""
 RELATED_TICKET="SRVOCF-1268"
 
 # Image refs a CSV declares: deployment containers, and env values that are
@@ -1420,17 +1453,31 @@ function csv_images() {
 
 # args: <id> <stage> <label> <image> <where it is used>
 function check_listed() {
-  local id="$1" stage="$2" label="$3" image="$4" where="$5" name
+  local id="$1" stage="$2" label="$3" image="$4" where="$5" name listed
   name="${image##*/}"; name="${name%@*}"
   if grep -qxF "$image" <<<"$CLUSTER_RELATED"; then
     record "$stage" "$id" pass "[${label}] ${name} listed in the CSV relatedImages"
   elif [[ "$image" != *@sha256:* ]]; then
     record "$stage" "$id" fail "[${label}] ${name} listed in the CSV relatedImages" "$image (by digest)" \
       "not listed; referenced without a digest" "used by ${where}; needs a digest pin to be listed: ${RELATED_TICKET}"
+  elif listed="$(grep -F "${image%@*}@" <<<"$CLUSTER_RELATED" | head -n 1)"; [ -n "$listed" ]; then
+    record "$stage" "$id" fail "[${label}] ${name} listed at the same digest" "$image" \
+      "relatedImages lists ${listed}" \
+      "the digest in use differs from the listed one; a disconnected install would mirror the listed digest"
   else
     record "$stage" "$id" fail "[${label}] ${name} listed in the CSV relatedImages" "$image" "not listed" \
       "used by ${where}; a disconnected install would not mirror it: ${RELATED_TICKET}"
   fi
+}
+
+# The func tarball URL the generated workflows are expected to use: what the
+# operator deployment declares (post-SRVOCF-1264 builds; an install-time
+# --func-binary-source override shows up here), else --func-binary-url, else
+# the expected file's / the derived release URL.
+function expected_binary_source() {
+  if [ -n "$CLUSTER_BINARY_SOURCE" ]; then echo "$CLUSTER_BINARY_SOURCE"
+  elif [ -n "${EXP_BINARY_URL:-}" ]; then echo "$EXP_BINARY_URL"
+  else echo "$URL_OVERRIDE"; fi
 }
 
 # B4: the product's workloads run images the installed CSV lists: the CSV's
@@ -1441,6 +1488,7 @@ function check_workloads_listed() {
   for deploy in $(jq -r '.spec.install.spec.deployments[].name' "$CLUSTER_CSV_FILE") "$PLUGIN_SVC"; do
     while read -r image; do
       [ -n "$image" ] || continue
+      printf '%s\n' "$image" >>"$USED_IMAGES_FILE"
       check_listed B4 b "$deploy" "$image" "deployment/${deploy}"
     done < <(oc get deployment "$deploy" -n "$OPERATOR_NS" -o json 2>/dev/null \
       | jq -r '((.spec.template.spec.initContainers // []) + .spec.template.spec.containers)[].image' | sort -u)
@@ -1452,6 +1500,7 @@ function check_workloads_listed() {
   if [ -z "$want" ]; then
     record b B4 fail "console plugin image declared in the CSV" "CONSOLE_PLUGIN_IMAGE on the operator" "not set"
   elif [ "$image" = "$want" ]; then
+    [ -z "$image" ] || printf '%s\n' "$image" >>"$USED_IMAGES_FILE"
     record b B4 pass "console plugin runs the CSV's CONSOLE_PLUGIN_IMAGE"
   else
     record b B4 fail "console plugin runs the CSV's CONSOLE_PLUGIN_IMAGE" "$want" "${image:-no deployment/${PLUGIN_SVC}}" \
@@ -1470,18 +1519,100 @@ function check_func_images_listed() {
   fi
   while read -r image; do
     [ -n "$image" ] || continue
+    printf '%s\n' "$image" >>"$USED_IMAGES_FILE"
     check_listed B5 b "operator func" "$image" "func (builds, deploys)"
   done <"$refs"
   for lang in $(printf '%s\n' "${!EXP_BUILDERS[@]}" | sort); do
+    printf '%s\n' "${EXP_BUILDERS[$lang]}" >>"$USED_IMAGES_FILE"
     check_listed B5 b "operator func" "${EXP_BUILDERS[$lang]}" "func (S2I ${lang} builds)"
   done
+}
+
+# B7: every relatedImages entry is used by the product. Over-listing only
+# wastes a mirror entry on a disconnected install, so a leftover warns: a
+# stale entry, or an image whose usage these checks do not exercise (e.g. a
+# runtime image only pulled for a feature the run does not use). Compared
+# against the static usage - B4 workloads + B5 func references - by repo,
+# so a digest difference between list and build does not count as stale.
+function check_related_unused() {
+  local refs="${WORKDIR}/cluster/operator.refs" used extra count
+  if [ ! -s "$refs" ]; then
+    record b B7 skip "every relatedImages entry is used by the product" "" "" "the operator's func could not be read (B3)"
+    return 0
+  fi
+  used="$(sed -E 's/@sha256:[0-9a-f]{64}$//' "$USED_IMAGES_FILE" | sort -u)"
+  extra="$(comm -23 <(printf '%s\n' "$CLUSTER_RELATED" | sed -E 's/@sha256:[0-9a-f]{64}$//' | sort -u) \
+             <(printf '%s\n' "$used"))"
+  count=$(grep -c . <<<"$CLUSTER_RELATED" || true)
+  if [ -z "$extra" ]; then
+    record b B7 pass "every relatedImages entry is used by the product (${count} entries)"
+  else
+    record b B7 warn "every relatedImages entry is used by the product" "" \
+      "$(paste -sd' ' - <<<"$extra")" \
+      "declared in relatedImages but not used by the operator workloads or referenced by the running func: stale entry, or usage not exercised by these checks"
+  fi
+}
+
+# B8: the operator deployment's FUNC_BINARY_SOURCE matches the CSV's. A
+# mismatch warns: an install-release.sh --func-binary-source override (the
+# pre-release escape hatch) is intentional, an accidental mutation is not -
+# either way the report must not mistake it for the released value.
+function check_func_binary_source_consistency() {
+  local csv_url
+  csv_url="$(jq -r '[.spec.install.spec.deployments[].spec.template.spec.containers[].env[]
+      | select(.name == "FUNC_BINARY_SOURCE") | .value][0] // empty' "$CLUSTER_CSV_FILE")"
+  if [ -z "$csv_url" ] && [ -z "$CLUSTER_BINARY_SOURCE" ]; then
+    record b B8 skip "operator's FUNC_BINARY_SOURCE matches the CSV's" "" "" \
+      "neither declares one (pre-SRVOCF-1264 build)"
+    return 0
+  fi
+  if [ "$csv_url" = "$CLUSTER_BINARY_SOURCE" ]; then
+    record b B8 pass "operator's FUNC_BINARY_SOURCE matches the CSV's"
+  else
+    record b B8 warn "operator's FUNC_BINARY_SOURCE matches the CSV's" "${csv_url:-<none>}" \
+      "${CLUSTER_BINARY_SOURCE:-<none>}" \
+      "the deployment value is what the generated workflows use; it differs from the release's (install-release.sh --func-binary-source?)"
+  fi
+}
+
+# B9 (--check-published): the published func tarball is downloadable and is
+# the same artifact as the staged one. Post-release check: the CGW pipeline
+# (SRVOCF-1265) publishes the CLI-artifacts image's tarball at release time.
+function check_published_tarball() {
+  local url published staged_sum published_sum
+  if [ "$CHECK_PUBLISHED" != true ]; then
+    record b B9 skip "published tarball matches the release's" "" "" "not requested (--check-published)"
+    return 0
+  fi
+  url="$(expected_binary_source)"
+  [ -n "$url" ] || { record b B9 fail "published tarball matches the release's" "a func tarball URL" "none resolved"; return 0; }
+  if [ "$TARBALL_STATE" != ok ]; then
+    record b B9 skip "published tarball matches the release's" "" "" "the release tarball was not extracted (stage A)"
+    return 0
+  fi
+  published="${WORKDIR}/published-tarball/func-linux-amd64.tar.gz"
+  mkdir -p "$(dirname "$published")"
+  if ! curl -fsSL --max-time 300 -o "$published" "$url"; then
+    record b B9 fail "published tarball downloadable" "$url" "download failed" \
+      "the release should have published it: SRVOCF-1265"
+    return 0
+  fi
+  record b B9 pass "published tarball downloadable (${url})"
+  staged_sum="$(sha256sum "${WORKDIR}/tarball/func-linux-amd64.tar.gz" | cut -d' ' -f1)"
+  published_sum="$(sha256sum "$published" | cut -d' ' -f1)"
+  if [ "$staged_sum" = "$published_sum" ]; then
+    record b B9 pass "published tarball is the release's (sha256 ${staged_sum:0:16}...)"
+  else
+    record b B9 fail "published tarball is the release's" "sha256:${staged_sum}" "sha256:${published_sum}" \
+      "the published artifact differs from the staged one: SRVOCF-1265"
+  fi
 }
 
 # B6 (staged): the installed CSV is the staged bundle's: same name, same
 # images. A cluster installed from an older staged bundle fails here even when
 # the func references did not change between the builds.
 function check_csv_matches_bundle() {
-  if [ "$MODE" != staged ]; then
+  if ! staged_like; then
     record b B6 skip "installed CSV is the staged bundle's" "" "" "dev mode: the CSV comes from the installed catalog"
     return 0
   fi
@@ -1507,7 +1638,7 @@ function check_csv_matches_bundle() {
 # The staged bundle's CSV, for B6 when stage a did not run.
 function load_bundle_csv() {
   local dir="${WORKDIR}/bundle" info
-  if ! info="$(skopeo --command-timeout 60s inspect --authfile "$REGISTRY_AUTHFILE" "docker://${BUNDLE_IMAGE}" 2>&1)"; then
+  if ! info="$(skopeo --command-timeout 60s inspect --no-tags --authfile "$REGISTRY_AUTHFILE" "docker://${BUNDLE_IMAGE}" 2>&1)"; then
     record b B6 fail "staged bundle readable" "$BUNDLE_IMAGE" "$(tail -n 1 <<<"$info" | sed 's/.*msg=//')"
     return 1
   fi
@@ -1748,6 +1879,8 @@ function write_report() {
     --arg csv "$CSV_NAME" --arg operator "$OPERATOR_IMAGE" \
     --arg b_source "$CLUSTER_SOURCE" --arg b_csv "$CLUSTER_CSV" --arg b_operator "$CLUSTER_OPERATOR_IMAGE" \
     --arg b_related "$CLUSTER_RELATED" \
+    --arg b_source_csv "$(jq -r '[.spec.install.spec.deployments[].spec.template.spec.containers[].env[]? | select(.name == "FUNC_BINARY_SOURCE") | .value][0] // empty' "$CLUSTER_CSV_FILE" 2>/dev/null || true)" \
+    --arg b_source_dep "${CLUSTER_BINARY_SOURCE:-}" --arg check_published "$CHECK_PUBLISHED" \
     --arg c_deployer "$E2E_DEPLOYER" --arg c_registry "$E2E_REGISTRY" \
     --arg ns "$TEST_NAMESPACE" --arg repo "${GITHUB_OWNER:+${GITHUB_OWNER}/${D_NAME}}" --arg runtime "$RUNTIME" --arg binary_url "$EXP_BINARY_URL" \
     'def opt: if . == "" then null else . end;
@@ -1767,7 +1900,9 @@ function write_report() {
          operator_image: ($operator | opt),
          stage_b: (if $b_source == "" then null else {cluster_image_source: $b_source, csv: ($b_csv | opt), operator_image: ($b_operator | opt), related_images: ($b_related | split("\n") | map(select(. != "")))} end),
          stage_c: (if $c_registry == "" then null else {deployer: $c_deployer, registry: $c_registry} end),
-         stage_d: (if $ns == "" then null else {namespace: $ns, repository: ($repo | opt), runtime: $runtime, expected_binary_source: ($binary_url | opt)} end)
+         stage_d: (if $ns == "" then null else {namespace: $ns, repository: ($repo | opt), runtime: $runtime, expected_binary_source: ($binary_url | opt)} end),
+         func_binary_source: (if $b_source_csv == "" and $b_source_dep == "" then null
+                               else {csv: ($b_source_csv | opt), deployment: ($b_source_dep | opt), check_published: ($check_published == "true")} end)
        },
        checks: .,
        summary: {
@@ -1835,6 +1970,7 @@ function on_exit() {
   exit "$rc"
 }
 
+CHECK_PUBLISHED=false URL_OVERRIDE=""
 KEEP=false
 REPORT_DONE=false CURRENT_STAGE="" REPORT_PATH="" REPORT_STAGES="" REPORT_EXPECTED="" JUNIT_PATH=""
 
@@ -1863,6 +1999,7 @@ function run() {
       --e2e-skip) E2E_SKIP="${2?--e2e-skip needs a value}"; shift 2 ;;
       --e2e-timeout) E2E_TIMEOUT="${2:?--e2e-timeout needs a value}"; shift 2 ;;
       --junit) junit="${2:?--junit needs a value}"; shift 2 ;;
+      --check-published) CHECK_PUBLISHED=true; shift ;;
       --keep) KEEP=true; shift ;;
       -h|--help) usage; exit 0 ;;
       *) die "run: unknown argument: $1" ;;
@@ -1881,12 +2018,14 @@ function run() {
   case "$MODE" in
     dev)
       [ -z "$REGISTRY_AUTHFILE" ] || echo "note: --registry-authfile is only used in staged mode" >&2 ;;
-    staged)
+    staged|released)
       require_tools oc skopeo
-      [ -n "$REGISTRY_AUTHFILE" ] || die "staged mode needs --registry-authfile (registry.stage.redhat.io credentials)"
+      [ -n "$REGISTRY_AUTHFILE" ] || die "${MODE} mode needs --registry-authfile (registry.stage.redhat.io credentials: the staged artifacts are the reference)"
       [ -r "$REGISTRY_AUTHFILE" ] || die "registry auth file not readable: $REGISTRY_AUTHFILE" ;;
-    *) die "unknown mode '$MODE' (valid: dev, staged)" ;;
+    *) die "unknown mode '$MODE' (valid: dev, staged, released)" ;;
   esac
+  # After the release the published tarball is part of what is verified.
+  [ "$MODE" != released ] || CHECK_PUBLISHED=true
   if [[ ",${stages}," == *",b,"* ]]; then
     require_tools oc
     oc whoami >/dev/null 2>&1 || die "stages b, c and d need a cluster: oc whoami failed (KUBECONFIG?)"
@@ -1897,11 +2036,11 @@ function run() {
     case "$E2E_DEPLOYER" in raw|knative) ;; *) die "unknown e2e deployer '$E2E_DEPLOYER' (valid: raw, knative)" ;; esac
     oc whoami >/dev/null 2>&1 || die "stage c needs a cluster: oc whoami failed (KUBECONFIG?)"
   fi
+  URL_OVERRIDE="$url_override"
+  [ "${CHECK_PUBLISHED_TARBALL:-}" = "true" ] && CHECK_PUBLISHED=true
   if [ "$MODE" = dev ] && [ -z "$expected" ]; then
     require_tools oc skopeo
     oc whoami >/dev/null 2>&1 || die "dev mode without --expected reads the build from the cluster: oc whoami failed (KUBECONFIG?)"
-    [[ ",${stages}," != *",d,"* ]] || [ -n "$url_override" ] \
-      || die "stage d needs --func-binary-url without --expected: the GitHub runner downloads func from a public URL, and the cluster's build (Konflux) has none"
   fi
   if [[ ",${stages}," == *",d,"* ]]; then
     require_tools oc
@@ -1923,7 +2062,7 @@ function run() {
   trap on_exit EXIT
   trap 'exit 130' INT TERM
 
-  if [ "$MODE" = staged ]; then
+  if staged_like; then
     resolve_cli_artifacts
     local generated=false
     if [ -z "$expected" ]; then

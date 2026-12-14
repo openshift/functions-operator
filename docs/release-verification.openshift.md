@@ -31,6 +31,7 @@ Pipelines on the cluster.
 | `dev`, no `--expected` | daily verification of a Konflux build | generated from the openshift/functions commit the **running operator's `func`** was built from | Konflux `functions-func-cli-artifacts:<commit>` | `install-release.sh` |
 | `dev --expected <file>` | verify a named release (e.g. a GitHub pre-release) | the file (`gen-versions --functions-ref <tag>`) | downloaded from the file's `func_binary_url` | `install-release.sh` |
 | `staged` | verify what a stage release put on `registry.stage.redhat.io` | generated from the staged CLI artifacts image's `vcs-ref` | staged `functions-func-cli-artifacts-rhel9:2.0` | `install-release.sh --mode staged` |
+| `released` | after the release: verify the product as customers get it | as `staged` (the staged artifacts stay the reference) | as `staged` | `install-release.sh --mode released` |
 
 Which build does `dev` mode without `--expected` verify? Exactly the one installed on the cluster. The script
 reads the operator image the cluster runs and derives everything else from it: the commit, the expected images
@@ -45,6 +46,20 @@ A cluster is installed for one mode only. `install-release.sh` redirects the rel
 (`registry.redhat.io/openshift-serverless-tech-preview/*`) to Konflux (`dev`) or to `registry.stage.redhat.io`
 (`staged`), and refuses a cluster that already has the other redirect: with both, a pull could come from either.
 
+Staged mode normally installs the staged bundle directly (`operator-sdk run bundle`), because a stage release has
+no catalog with a stable address. With `--catalog-image <ref>` it instead installs from an index — e.g. the
+stage-release IIB, the same artifact that becomes `redhat-operators`. IIBs live on the internal
+`registry-proxy.engineering.redhat.com`, which clusters outside the Red Hat network cannot reach; pull them through
+`brew.registry.redhat.io/rh-osbs/iib:<n>` instead (same paths, employee or CI token). The index's registry then
+needs an entry in `--registry-authfile` so the cluster can pull the catalog image. The IIB's bundle must be the
+staged one, or the cluster cannot pull it from stage. Dev mode also accepts `--registry-authfile` for the same
+purpose.
+
+Released mode installs from the cluster's default `redhat-operators` catalog, with no redirect and no extra
+credentials, and refuses a cluster with a `dev` or `staged` redirect. Before the release it stops at once: the
+package is not in `redhat-operators` yet. `verify-release.sh --mode released` keeps the staged artifacts as the
+reference (so B6 shows the release is what was verified on stage), expects B1 to find no redirect, and turns on B9.
+
 ## Prerequisites
 
 - `bash`, `curl`, `jq`, `yq` (mikefarah v4), `strings` (binutils), `tar`, `skopeo`
@@ -55,8 +70,9 @@ A cluster is installed for one mode only. `install-release.sh` redirects the rel
   Actions (read)
 - for staged mode: a plain `auth.json` with `registry.stage.redhat.io` credentials
   (`skopeo login --authfile <file> registry.stage.redhat.io`; credential helpers are not read).
-  `install-release.sh --mode staged` adds them to the cluster's global pull secret and needs `operator-sdk`
-  (fetched with `make operator-sdk` if missing)
+  `install-release.sh --mode staged` merges **all** the file's entries into the cluster's global pull secret
+  (stage for the operands, and anything else, e.g. credentials for pulling a private catalog image) and needs
+  `operator-sdk` (fetched with `make operator-sdk` if missing)
 
 Secrets are only passed as files (or `KUBECONFIG`). They are never printed, and never appear on a command line
 (the script passes them to `curl` on stdin).
@@ -110,10 +126,34 @@ hack/openshift/verify-release.sh run --mode staged --registry-authfile <auth.jso
 ```
 
 In staged mode the CLI under test always comes from the staged CLI artifacts image. D2 expects the generated
-workflow to download `func` from the release's CGW URL,
-`https://mirror.openshift.com/pub/cgw/serverless-functions/<installed version>/func-linux-amd64.tar.gz`
-(`--func-binary-url` overrides it). That URL answers 404 until the release publishes the tarball (SRVOCF-1265), so
-a workflow that uses it fails in D3, and D3 says why.
+workflow to download `func` from the operator's `FUNC_BINARY_SOURCE` (what the plugin actually uses), falling back
+to `--func-binary-url` or the derived CGW URL
+`https://mirror.openshift.com/pub/cgw/serverless-functions/<version>/func-linux-amd64.tar.gz`.
+
+**Pre-release full flow:** the staged bundle's CGW URL answers 404 until the release publishes the tarball
+(SRVOCF-1265), so plugin-created deploys fail there. To exercise the full deploy flow before release, install with
+an override pointing at an existing productized tarball (e.g. the rolling CI artifact):
+
+```bash
+hack/openshift/install-release.sh --mode staged --registry-authfile <auth.json> \
+  --func-binary-source https://github.com/maschmid/func-artifacts/releases/download/ci/func-linux-amd64.tar.gz
+```
+
+The override sets `FUNC_BINARY_SOURCE` in the Functions subscription's `spec.config.env` after the install (OLM's
+supported way to override an operator's environment: OLM merges it into the operator deployment, the operator
+passes it on to the plugin; patching either deployment directly is reverted at once). The bundle and everything
+else stay the staged release. B8 warns that the deployment value differs from the CSV's, D2 expects the override URL, and D3-D9 run for
+real (the rolling tarball is a productized build, but possibly not the exact staged one — a D6 digest difference
+is a true finding). A failure in this setup is a valid failure of the scenario.
+
+**Post-release:** install and verify in released mode; B9 (on by default there, `--check-published` in the
+other modes) checks that the published tarball is downloadable and identical (sha256) to the staged one:
+
+```bash
+hack/openshift/install-release.sh --mode released
+hack/openshift/verify-release.sh run --mode released --registry-authfile <auth.json> --stages a,d \
+  --github-token-file <pat-file>
+```
 
 Other useful options: `--runtime quarkus` (stage D), `--e2e-deployer knative` (stage C), `--keep` (keep the work
 directory and stage D's repository and namespace for debugging).
@@ -132,9 +172,12 @@ directory and stage D's repository and namespace for debugging).
 | B1 | the cluster pulls release images from the mode's source | the cluster was installed for another mode (or mixes Konflux and stage mirrors) |
 | B2 | the operator CSV succeeded | the operator is not installed or not healthy |
 | B3 | the running operator's `func` embeds the expected images | operator and CLI come from different builds |
-| B4 | the operator's deployments and the console plugin run images listed in the installed CSV's `relatedImages`; the plugin runs the CSV's `CONSOLE_PLUGIN_IMAGE` | the cluster runs an image the CSV does not declare |
-| B5 | every image the operator's `func` references (utils, kafka adapter, Tekton task images, S2I builders) is listed in `relatedImages` | a disconnected install would not mirror it (`oc-mirror` copies exactly that list) |
+| B4 | the operator's deployments and the console plugin run images listed in the installed CSV's `relatedImages`, at the listed digest; the plugin runs the CSV's `CONSOLE_PLUGIN_IMAGE` | the cluster runs an image the CSV does not declare, or at a different digest |
+| B5 | every image the operator's `func` references (utils, kafka adapter, Tekton task images, S2I builders) is listed in `relatedImages` at the same digest | a disconnected install would not mirror it (`oc-mirror` copies exactly that list), or would mirror a different digest |
 | B6 | (staged) the installed CSV is the staged bundle's: same name and images | the cluster was installed from another bundle |
+| B7 | (warning) every `relatedImages` entry is used by the product | a stale entry, or usage the checks don't exercise |
+| B8 | the operator's `FUNC_BINARY_SOURCE` matches the CSV's | (warning) the deployment was overridden — what the workflows use differs from what the release declares |
+| B9 | (`--check-published`) the published tarball is downloadable and identical to the release's | the release didn't publish it, or published a different artifact (SRVOCF-1265) |
 | C0 | Gitea and OpenShift Pipelines present (installed if missing) | the suite cannot run |
 | C1 | one result per e2e spec | a product or suite failure; see the logs |
 | C2 | on-cluster builds used the release utils image | the client or operator `func` carries another utils image |
@@ -143,7 +186,7 @@ directory and stage D's repository and namespace for debugging).
 | C5 | every image builds and deploys pulled is listed in `relatedImages` (besides the suite's function images and the images OpenShift Pipelines injects) | a disconnected install would not mirror it |
 | D0 | plugin reachable, GitHub token valid; warning if the plugin port-forward was restarted | setup problem; a warning alone does not invalidate the results |
 | D1 | token stored, function created through the plugin | plugin backend or GitHub problem |
-| D2 | the generated workflow uses s2i and downloads `func` from the release tarball URL | the plugin generates the wrong workflow, or the operator configures another URL |
+| D2 | the generated workflow uses s2i and downloads `func` from the expected tarball URL (the operator's `FUNC_BINARY_SOURCE`, else `--func-binary-url`, else the derived CGW URL) | the plugin generates the wrong workflow, or the operator configures another URL |
 | D3 | the first workflow run succeeds; the function answers | build or deploy through GitHub Actions is broken; or the tarball URL is not published yet (the note says so) |
 | D5 | a source change rebuilds and redeploys (new revision, image, response) | the update path is broken |
 | D6 | the in-cluster dialer used the release utils image | the workflow's `func` carries another utils image |
@@ -152,14 +195,9 @@ directory and stage D's repository and namespace for debugging).
 | D9 | env vars (plain and secret-backed) in the spec and in the running function | env var handling is broken |
 
 Failures caused by an open ticket name the ticket in their note. As of TP1 development, these fail by design
-until the tickets land: **D2, D6** (SRVOCF-1246: the workflow still installs the upstream `func`), **D7**
-(SRVOCF-1145), and **B5, C5** for the images not yet in `relatedImages` (SRVOCF-1268).
-
-Until functions-dev/func-operator#319 reaches this repository (through the upstream sync), the e2e suite looks
-for the operator in `func-operator-system`: in **C1** the two `Manager` specs ("should run successfully", "with
-curl-metrics-pod should ensure the metrics endpoint is serving metrics") fail against an operator installed in
-`openshift-operators`, and `--e2e-deployer knative` deploys raw functions with the productized `func` (**C4**
-fails).
+until the tickets land: **D7** (SRVOCF-1145), and **B5, C5** for the images not yet in `relatedImages`
+(SRVOCF-1268). Before the release, **D3** also fails on the release's tarball URL, which publishes at release
+time (SRVOCF-1265), unless the install overrides it (`--func-binary-source`, see above).
 
 ## Output
 

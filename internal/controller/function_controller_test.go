@@ -163,6 +163,28 @@ var _ = Describe("Function Controller", func() {
 
 					gitMock.EXPECT().CloneRepository(mock.Anything, "https://github.com/foo/bar", "", "my-branch", mock.Anything).Return(createTmpGitRepo(functions.Function{Name: "func-go"}), nil)
 				},
+				operatorConfig: map[string]string{
+					"autoUpdateMiddleware": "true",
+				},
+			}),
+			Entry("should skip middleware update, when config has no autoUpdateMiddleware key", reconcileTestCase{
+				spec: defaultSpec,
+				configureMocks: func(funcMock *funccli.MockManager, gitMock *git.MockManager) {
+					funcMock.EXPECT().Describe(mock.Anything, functionName, resourceNamespace).Return(functions.Instance{
+						Middleware: functions.Middleware{
+							Version: "v1.0.0",
+						},
+					}, nil)
+					funcMock.EXPECT().GetLatestMiddlewareVersion(mock.Anything, mock.Anything, mock.Anything).Return("v2.0.0", nil)
+
+					// no funcMock.EXPECT().Deploy call, as the default is to not update!
+
+					gitMock.EXPECT().CloneRepository(mock.Anything, "https://github.com/foo/bar", "", "my-branch", mock.Anything).Return(createTmpGitRepo(functions.Function{Name: "func-go"}), nil)
+				},
+				statusChecks: func(status *functionsdevv1alpha1.FunctionStatus) {
+					Expect(status.Middleware.AutoUpdate.Enabled).To(BeFalse())
+					Expect(status.Middleware.AutoUpdate.Source).To(Equal("operator"))
+				},
 			}),
 			Entry("should skip deploy when middleware already up to date", reconcileTestCase{
 				spec: defaultSpec,
@@ -413,6 +435,9 @@ var _ = Describe("Function Controller", func() {
 					}
 					Expect(messages).To(ContainElement(`Middleware updated from "v1.0.0" to "v2.0.0"`))
 				},
+				operatorConfig: map[string]string{
+					"autoUpdateMiddleware": "true",
+				},
 			}),
 			Entry("should not record middleware history event when middleware is already up to date", reconcileTestCase{
 				spec: defaultSpec,
@@ -583,7 +608,10 @@ var _ = Describe("Function Controller", func() {
 
 			operatorNs := fmt.Sprintf("func-operator-%s", rand.String(6))
 			Expect(createNamespace(operatorNs)).To(Succeed())
-			Expect(createControllerConfig(operatorNs, nil)).To(Succeed())
+			// the pull secret is passed on a redeploy, which needs middleware updates enabled
+			Expect(createControllerConfig(operatorNs, map[string]string{
+				"autoUpdateMiddleware": "true",
+			})).To(Succeed())
 
 			By("Reconciling")
 			controllerReconciler := &FunctionReconciler{

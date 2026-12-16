@@ -31,6 +31,7 @@ import (
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 	funcfn "knative.dev/func/pkg/functions"
 )
 
@@ -839,6 +840,10 @@ var _ = Describe("Operator", func() {
 							Name: secret.Name,
 						},
 					},
+					// the operator passes the pull secret only when it redeploys,
+					// and it redeploys only on a middleware update, which is
+					// disabled by default
+					AutoUpdateMiddleware: ptr.To(true),
 				},
 			}
 

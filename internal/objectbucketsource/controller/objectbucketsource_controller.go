@@ -56,6 +56,12 @@ var obcGVR = schema.GroupVersionResource{
 // ObjectBucketSourceReconciler reconciles an ObjectBucketSource object
 type ObjectBucketSourceReconciler struct {
 	client.Client
+	// APIReader reads directly from the API server, bypassing the manager's
+	// cache. It is used for one-off reads of OBC ConfigMaps and Secrets so that
+	// the cached client never lazily starts cluster-wide ConfigMap/Secret
+	// informers (which would list, watch and cache every ConfigMap and Secret in
+	// the cluster in memory).
+	APIReader      client.Reader
 	Scheme         *runtime.Scheme
 	ConfigProvider config.ConfigProvider
 }
@@ -63,8 +69,8 @@ type ObjectBucketSourceReconciler struct {
 // +kubebuilder:rbac:groups=sources.functions.dev,resources=objectbucketsources,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=sources.functions.dev,resources=objectbucketsources/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=sources.functions.dev,resources=objectbucketsources/finalizers,verbs=update
-// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create
-// +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=get
 // +kubebuilder:rbac:groups=objectbucket.io,resources=objectbucketclaims,verbs=get;list;watch
 
 func (r *ObjectBucketSourceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -195,7 +201,7 @@ func (r *ObjectBucketSourceReconciler) reconcileDelete(ctx context.Context, sour
 
 func (r *ObjectBucketSourceReconciler) readOBCConfigMap(ctx context.Context, namespace, name string) (host, bucketName, port string, err error) {
 	var cm corev1.ConfigMap
-	if err = r.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &cm); err != nil {
+	if err = r.APIReader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &cm); err != nil {
 		return "", "", "", fmt.Errorf("getting ConfigMap %s/%s: %w", namespace, name, err)
 	}
 
@@ -211,7 +217,7 @@ func (r *ObjectBucketSourceReconciler) readOBCConfigMap(ctx context.Context, nam
 
 func (r *ObjectBucketSourceReconciler) readOBCSecret(ctx context.Context, namespace, name string) (accessKey, secretKey string, err error) {
 	var secret corev1.Secret
-	if err = r.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &secret); err != nil {
+	if err = r.APIReader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &secret); err != nil {
 		return "", "", fmt.Errorf("getting Secret %s/%s: %w", namespace, name, err)
 	}
 

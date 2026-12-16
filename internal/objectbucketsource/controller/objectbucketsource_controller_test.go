@@ -78,6 +78,7 @@ var _ = Describe("ObjectBucketSource Controller", func() {
 			By("Reconciling the created resource")
 			controllerReconciler := &ObjectBucketSourceReconciler{
 				Client:         k8sClient,
+				APIReader:      k8sClient,
 				Scheme:         k8sClient.Scheme(),
 				ConfigProvider: config.NewMockProvider(),
 			}

@@ -9,12 +9,12 @@
 #
 # Before running this script, install the CRD and the objectbucket-notifications-adapter from this repo:
 #   make install
-#   make deploy-kafka IMG=<some-registry>/objectbucket-notifications-adapter:tag
+#   make deploy-source-objectbucket-kafka IMG_SOURCE_OBJECTBUCKET=<some-registry>/objectbucket-notifications-adapter:tag
 
 set -Eeuxo pipefail
 
 mcg_adapter_topic="mcg-adapter-notifications"
-mcg_adapter_namespace="openshift-operators"
+mcg_adapter_namespace="objectbucket-notifications-adapter-system"
 kafka_namespace="kafka"
 kafka_cluster="my-cluster"
 connection_name="mcg-adapter-connection"

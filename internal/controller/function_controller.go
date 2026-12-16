@@ -487,9 +487,9 @@ func (r *FunctionReconciler) isMiddlewareUpdateEnabled(ctx context.Context, func
 
 	val, ok := cm.Data["autoUpdateMiddleware"]
 	if !ok {
-		logger.Info("No autoUpdateMiddleware field in configmap found. Fallback to hardcoded autoUpdateMiddleware=true")
+		logger.Info("No autoUpdateMiddleware field in configmap found. Fallback to the default", "autoUpdateMiddleware", defaultAutoUpdateMiddleware)
 		// TODO: check if returning an error would be better here
-		return true, "operator", nil
+		val = defaultAutoUpdateMiddleware
 	}
 
 	boolVal, err := strconv.ParseBool(val)

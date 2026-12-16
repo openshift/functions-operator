@@ -60,6 +60,8 @@ spec:
           value: "8888"
         - name: NOTIFICATIONS_MODE
           value: "http"
+        - name: GOMEMLIMIT
+          value: "192MiB"
         ports:
         - containerPort: 8888
           name: notifications
@@ -84,9 +86,9 @@ spec:
         resources:
           limits:
             cpu: 500m
-            memory: 128Mi
+            memory: 256Mi
           requests:
-            cpu: 10m
+            cpu: 100m
             memory: 64Mi
         volumeMounts: []
       volumes: []

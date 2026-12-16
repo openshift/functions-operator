@@ -17,8 +17,8 @@ metadata:
     app.kubernetes.io/name: func-operator
     app.kubernetes.io/managed-by: kustomize
 data:
-  # default to enable middleware updates
-  autoUpdateMiddleware: "true"
+  # don't enable middleware updates by default
+  autoUpdateMiddleware: "false"
 ---
 apiVersion: apps/v1
 kind: Deployment

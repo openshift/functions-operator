@@ -244,6 +244,7 @@ func main() {
 
 	if err := (&controller.ObjectBucketSourceReconciler{
 		Client:         mgr.GetClient(),
+		APIReader:      mgr.GetAPIReader(),
 		Scheme:         mgr.GetScheme(),
 		ConfigProvider: configProvider,
 	}).SetupWithManager(mgr); err != nil {

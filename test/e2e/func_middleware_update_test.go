@@ -168,6 +168,9 @@ var _ = Describe("Middleware Update", func() {
 					Repository: functionsdevv1alpha1.FunctionSpecRepository{
 						URL: repoURL,
 					},
+					// explicitly opt in to middleware updates, as they are disabled
+					// by default
+					AutoUpdateMiddleware: ptr.To(true),
 				},
 			}
 

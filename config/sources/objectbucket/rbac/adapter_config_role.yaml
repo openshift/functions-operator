@@ -1,0 +1,29 @@
+# Role granting the adapter's config provider access to its own configuration
+# ConfigMap and Kafka credentials Secret in the adapter namespace only.
+# The reconciler reads OBC ConfigMaps/Secrets through the uncached API reader
+# (get-only, cluster-wide, see role.yaml); this Role covers the namespaced
+# watch access needed by internal/objectbucketsource/config for hot-reload and
+# the --create-config default ConfigMap bootstrap.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  labels:
+    app.kubernetes.io/name: objectbucket-notifications-adapter
+    app.kubernetes.io/managed-by: kustomize
+  name: adapter-config-role
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - configmaps
+  verbs:
+  - create
+  - get
+  - watch
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - get
+  - watch

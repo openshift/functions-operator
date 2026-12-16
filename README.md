@@ -259,7 +259,7 @@ metadata:
   name: func-operator-controller-config
   namespace: func-operator-system
 data:
-  autoUpdateMiddleware: "true"  # or "false" to disable by default
+  autoUpdateMiddleware: "false"  # or "true" to enable by default
 ```
 
 #### Per-Function Override
@@ -295,7 +295,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, testing, and contr
 | `repository.dir`            | string  | No       | Directory within the repository that holds the function (its `func.yaml`). Defaults to the repository root |
 | `repository.authSecretRef`  | object  | No       | Reference to the auth secret for private repository authentication                               |
 | `registry.authSecretRef`    | object  | No       | Reference to the secret containing credentials for registry authentication                       |
-| `autoUpdateMiddleware`      | boolean | No       | Defines if the operator should rebuild when outdated middleware is detected. When not specified, defaults to the operator-wide setting in the `func-operator-controller-config` ConfigMap (default: `true`). Function-level setting takes precedence over operator default |
+| `autoUpdateMiddleware`      | boolean | No       | Defines if the operator should rebuild when outdated middleware is detected. When not specified, defaults to the operator-wide setting in the `func-operator-controller-config` ConfigMap (default: `false`). Function-level setting takes precedence over operator default |
 
 ### Function Status
 

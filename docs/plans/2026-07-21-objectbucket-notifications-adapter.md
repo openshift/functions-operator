@@ -269,13 +269,21 @@ RBAC
 The adapter runs under a dedicated ServiceAccount. A ClusterRole grants the
 following permissions, bound via a ClusterRoleBinding:
 
-- ConfigMaps and Secrets: cluster-wide read access (get, list, watch). This is
-  required because ObjectBucketSource CRs can exist in any namespace and the adapter
-  needs to read the OBC-associated ConfigMap and Secret from each CR's namespace.
+- ConfigMaps and Secrets: cluster-wide point reads (get) only. ObjectBucketSource
+  CRs can exist in any namespace, and the adapter reads the OBC-associated
+  ConfigMap and Secret from each CR's namespace through the manager's uncached
+  API reader. The adapter never lists or watches ConfigMaps or Secrets
+  cluster-wide, so no cluster-wide list/watch access is granted.
 
 - ObjectBucketSource CRs (sources.functions.dev/v1alpha1): full access (get, list,
   watch, create, update, patch, delete). The operator needs to watch for changes,
   update status conditions, and manage finalizers.
+
+In addition, a namespaced Role (`adapter-config-role`) in the adapter's namespace
+grants create/get/watch on ConfigMaps and get/watch on Secrets. This is used by
+the adapter's configuration provider, which watches its own configuration
+ConfigMap and the Kafka credentials Secret for hot-reload, and which bootstraps
+the default ConfigMap (`--create-config`).
 
 NooBaa Kafka connection setup (manual, one-time)
 -------------------------------------------------

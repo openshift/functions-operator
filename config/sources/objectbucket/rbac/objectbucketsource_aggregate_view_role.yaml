@@ -1,0 +1,30 @@
+# This rule is not used by the objectbucket-notifications-adapter itself.
+# It is an aggregated ClusterRole that gets merged into the built-in
+# "view" ClusterRole, allowing namespace viewers to read ObjectBucketSource
+# resources (including their status) in their namespaces.
+#
+# More info: https://kubernetes.io/docs/reference/access-authn-authz/rbac/#user-facing-roles
+
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/name: objectbucket-notifications-adapter
+    app.kubernetes.io/managed-by: kustomize
+    rbac.authorization.k8s.io/aggregate-to-view: "true"
+  name: objectbucketsource-aggregate-view-role
+rules:
+- apiGroups:
+  - sources.functions.dev
+  resources:
+  - objectbucketsources
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - sources.functions.dev
+  resources:
+  - objectbucketsources/status
+  verbs:
+  - get

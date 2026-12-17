@@ -25,4 +25,10 @@ resources:
 - function_admin_role.yaml
 - function_editor_role.yaml
 - function_viewer_role.yaml
+# [AGGREGATED ROLES] ClusterRoles aggregated into the built-in admin/edit/view
+# user-facing roles, so namespace admins/editors/viewers can operate Function
+# resources in their namespaces.
+- function_aggregate_admin_role.yaml
+- function_aggregate_edit_role.yaml
+- function_aggregate_view_role.yaml
 

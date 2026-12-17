@@ -1,0 +1,28 @@
+# This rule is not used by the objectbucket-notifications-adapter itself.
+# It is an aggregated ClusterRole that gets merged into the built-in
+# "admin" ClusterRole, granting namespace admins full control over
+# ObjectBucketSource resources in their namespaces.
+#
+# More info: https://kubernetes.io/docs/reference/access-authn-authz/rbac/#user-facing-roles
+
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/name: objectbucket-notifications-adapter
+    app.kubernetes.io/managed-by: kustomize
+    rbac.authorization.k8s.io/aggregate-to-admin: "true"
+  name: objectbucketsource-aggregate-admin-role
+rules:
+- apiGroups:
+  - sources.functions.dev
+  resources:
+  - objectbucketsources
+  verbs:
+  - '*'
+- apiGroups:
+  - sources.functions.dev
+  resources:
+  - objectbucketsources/status
+  verbs:
+  - get

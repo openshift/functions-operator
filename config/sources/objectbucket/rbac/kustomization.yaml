@@ -12,3 +12,9 @@ resources:
 - objectbucketsource_admin_role.yaml
 - objectbucketsource_editor_role.yaml
 - objectbucketsource_viewer_role.yaml
+# [AGGREGATED ROLES] ClusterRoles aggregated into the built-in admin/edit/view
+# user-facing roles, so namespace admins/editors/viewers can operate
+# ObjectBucketSource resources in their namespaces.
+- objectbucketsource_aggregate_admin_role.yaml
+- objectbucketsource_aggregate_edit_role.yaml
+- objectbucketsource_aggregate_view_role.yaml

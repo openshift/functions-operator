@@ -479,7 +479,7 @@ spec:
                         value: "8888"
                       - name: NOTIFICATIONS_MODE
                         value: http
-                    image: registry.redhat.io/openshift-serverless-tech-preview/objectbucket-notifications-adapter-rhel9@sha256:55029b703ba6d79710b80bbbd63a48fbe4c380b14fb4515bb39cc522a9a4856d
+                    image: registry.redhat.io/openshift-serverless-tech-preview/objectbucket-notifications-adapter-rhel9@sha256:270ee1a87134d70b56336ec0b9b3e2c8136595d1c77908f11c44939ebd6f9949
                     livenessProbe:
                       httpGet:
                         path: /healthz
@@ -631,6 +631,6 @@ spec:
     - name: func-operator
       image: registry.redhat.io/openshift-serverless-tech-preview/functions-rhel9-operator@sha256:ea00b59f95e70dd9fe2d74e3a3b419c6296ecfa41c9fb56f47f8a9ae403d892b
     - name: objectbucket-notifications-adapter
-      image: registry.redhat.io/openshift-serverless-tech-preview/objectbucket-notifications-adapter-rhel9@sha256:55029b703ba6d79710b80bbbd63a48fbe4c380b14fb4515bb39cc522a9a4856d
+      image: registry.redhat.io/openshift-serverless-tech-preview/objectbucket-notifications-adapter-rhel9@sha256:270ee1a87134d70b56336ec0b9b3e2c8136595d1c77908f11c44939ebd6f9949
     - name: faas-console-plugin
       image: registry.redhat.io/openshift-serverless-tech-preview/functions-console-plugin-rhel9@sha256:3dabeb57f67396e5f22fe251b48b0af13f0ddfd3387fd8f34a5aa3e9fe8aa6d3

@@ -271,13 +271,15 @@ The Red Hat OpenShift Serverless Functions Operator provides
 - event sources for triggering functions.
 
 # Prerequisites
-- OpenShift Pipelines
-- OpenShift Serverless Operator
+- Custom Metrics Autoscaler
+- Red Hat OpenShift Pipelines
+- Red Hat OpenShift Serverless
 
 # Further Information
-For documentation on OpenShift Serverless, see:
-- [Installation Guide](https://docs.redhat.com/en/documentation/red_hat_openshift_serverless/1.37/html/installing_openshift_serverless/index)
-- [Develop Serverless Applications](https://docs.redhat.com/en/documentation/red_hat_openshift_serverless/1.37/html/serving/getting-started-with-knative-serving#serverless-applications)
+For documentation on Red Hat OpenShift Serverless Functions, see:
+- [Installation Guide](https://openshift-knative.github.io/docs/docs/latest/serverless-2/installation.html)
+- [Getting Started](https://openshift-knative.github.io/docs/docs/latest/serverless-2/getting-started.html)
+- [Managing functions with the console plugin](https://openshift-knative.github.io/docs/docs/latest/serverless-2/console-plugin.html)
 DESCEOF
 
 yq eval -i "
@@ -285,7 +287,7 @@ yq eval -i "
   .spec.icon[0].base64data = \"${ICON_BASE64}\" |
   .spec.icon[0].mediatype = \"image/svg+xml\" |
   .spec.keywords = [\"eventing\", \"faas\", \"functions\", \"scale\", \"serverless\", \"serving\", \"zero\"] |
-  .spec.links = [{\"name\": \"Documentation\", \"url\": \"https://docs.redhat.com/en/documentation/red_hat_openshift_serverless/\"}, {\"name\": \"Source Repository\", \"url\": \"https://github.com/openshift/functions-operator\"}] |
+  .spec.links = [{\"name\": \"Documentation\", \"url\": \"https://openshift-knative.github.io/docs/docs/latest/serverless-2/about.html\"}, {\"name\": \"Source Repository\", \"url\": \"https://github.com/openshift/functions-operator\"}] |
   .spec.maintainers = [{\"email\": \"support@redhat.com\", \"name\": \"Serverless Team\"}] |
   .spec.provider.name = \"Red Hat\" |
   del(.spec.provider.url)

@@ -3,4 +3,4 @@ GenerateMajorChannels: true
 GenerateMinorChannels: false
 Candidate:
   Bundles:
-  - Image: quay.io/redhat-user-workloads/ocp-serverless-tenant/functions-operator-bundle@sha256:e3ce0e388362aba62a405f235c82c6c424656efb86c2cd6fe1f18bcad345c702
+  - Image: quay.io/redhat-user-workloads/ocp-serverless-tenant/functions-operator-bundle@sha256:775087e9ba8d28923965a0f9367157a36aee262a347aec38ad04771fd5a091ec

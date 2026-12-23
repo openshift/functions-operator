@@ -1,4 +1,4 @@
-ARG GO_RUNTIME=registry.access.redhat.com/ubi9/ubi-minimal@sha256:ef035740c07083958046691de352cf88de710866187d28116e9616afb55e8215
+ARG GO_RUNTIME=registry.access.redhat.com/ubi9/ubi-minimal@sha256:66d1fdeeb28ccb47a769750494fddba2b23ddbca7dc3958f67ede3ff1d501b3d
 FROM $GO_RUNTIME
 
 # Core bundle labels.

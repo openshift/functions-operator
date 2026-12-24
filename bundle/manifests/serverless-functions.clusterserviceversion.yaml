@@ -397,7 +397,7 @@ spec:
                         valueFrom:
                           fieldRef:
                             fieldPath: metadata.namespace
-                    image: registry.redhat.io/openshift-serverless-tech-preview/functions-rhel9-operator@sha256:a3f11af76c00a14c1df7f64b195e4239068c8fd18b12c7698fc080f9e60cbeb3
+                    image: registry.redhat.io/openshift-serverless-tech-preview/functions-rhel9-operator@sha256:9b0d63ab3de222a090aa37efc5c59ce6466ed39ebfab75de8faccee34a613243
                     imagePullPolicy: Always
                     livenessProbe:
                       httpGet:
@@ -631,7 +631,7 @@ spec:
   version: 2.0.1
   relatedImages:
     - name: func-operator
-      image: registry.redhat.io/openshift-serverless-tech-preview/functions-rhel9-operator@sha256:a3f11af76c00a14c1df7f64b195e4239068c8fd18b12c7698fc080f9e60cbeb3
+      image: registry.redhat.io/openshift-serverless-tech-preview/functions-rhel9-operator@sha256:9b0d63ab3de222a090aa37efc5c59ce6466ed39ebfab75de8faccee34a613243
     - name: objectbucket-notifications-adapter
       image: registry.redhat.io/openshift-serverless-tech-preview/objectbucket-notifications-adapter-rhel9@sha256:9454f6be7cd90a2d446ef5b341d976748806a9ef7da8a5531030ca7612fadb60
     - name: faas-console-plugin

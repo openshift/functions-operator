@@ -99,7 +99,7 @@ The operator reads its default config from a ConfigMap named `func-operator-cont
 
 | Key | Description | Default |
 |-----|-------------|---------|
-| `autoUpdateMiddleware` | Whether to auto-rebuild functions with outdated middleware | `true` |
+| `autoUpdateMiddleware` | Whether to auto-rebuild functions with outdated middleware | `false` |
 
 Per-function overrides are possible via `spec.autoUpdateMiddleware` on the Function CR.
 

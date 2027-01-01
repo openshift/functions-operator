@@ -131,6 +131,42 @@ The `REGISTRY_INSECURE=true` flag is required because the local Kind registry us
 
 See [Gitea Integration](docs/development/gitea-integration.md) for details on the test infrastructure.
 
+### Sources E2E Tests (ObjectBucketSource)
+
+The sources e2e suite (see `test/sources_e2e`) covers the ObjectBucketSource
+end to end: it creates ObjectBucketClaims backed by NooBaa, deploys test
+functions with the `func` CLI (HTTP/cloudevents and Kafka-triggered), wires
+them up as sinks, and verifies that S3 object uploads reach the functions as
+CloudEvents.
+
+Unlike the main e2e suite it targets an OpenShift cluster and does not require
+Gitea. Prerequisites on the target cluster (the one the current kubeconfig
+points at):
+
+- The func-operator and the objectbucket-notifications-adapter installed in
+  Kafka mode, with NooBaa/Kafka connected according to
+  [hack/noobaa-kafka-connection-setup.sh](hack/noobaa-kafka-connection-setup.sh)
+- OpenShift Data Foundation (NooBaa) installed
+- A Strimzi Kafka cluster `my-cluster` running in the `kafka` namespace with
+  SASL/SCRAM-SHA-512 on port 9095 (the tests create their own KafkaTopics and
+  KafkaUsers there)
+- The `func` CLI and the `oc` CLI on the `PATH`, and `podman` available for
+  image pushes (the tests upload test objects through an uploader function
+  exposed via an OpenShift Route)
+
+Run it with (adjust `E2E_OPERATOR_NAMESPACE` to the namespace the operator and
+adapter run in):
+
+```bash
+E2E_OPERATOR_NAMESPACE=openshift-serverless-functions go test ./test/sources_e2e -ginkgo.v
+```
+
+When the `REGISTRY` environment variable is unset, the tests automatically
+use the OpenShift integrated image registry: they create the `func-e2e-images`
+namespace with a push service account, log `podman` in, and create
+per-test-namespace pull secrets. All test deployments live in random test
+namespaces that are cleaned up on success.
+
 ### Bundle Tests
 
 ```bash
